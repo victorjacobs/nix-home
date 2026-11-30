@@ -33,7 +33,7 @@
         tldr
         fx
       ]
-      ++ lib.optionals stdenv.isDarwin [
+      ++ lib.optionals stdenv.hostPlatform.isDarwin [
         pkgsUnstable.codex
 
         (writeShellScriptBin "zed" ''
