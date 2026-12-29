@@ -3,11 +3,16 @@
   pkgs,
   ...
 }: {
+  imports = [
+    modules/niri.nix
+  ];
+
   targets.genericLinux.enable = true;
 
   programs = {
     vscode.enable = true;
     chromium.enable = true;
+    vicinae.enable = true;
   };
 
   # Microsoft's VS Code package has an unfree licence.
@@ -27,5 +32,6 @@
   home.packages = with pkgs; [
     _1password-gui
     fastmail-desktop
+    remmina
   ];
 }
