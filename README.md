@@ -1,24 +1,57 @@
 # nix-home
 
+The Home Manager profiles share their configuration in `home.nix` and
+`modules/`, with extra modules selected per profile in `flake.nix`:
+
+| Profile | System | User | Home |
+| --- | --- | --- | --- |
+| `vjacobs-mac` | `aarch64-darwin` | `victor` | `/Users/victor` |
+| `vjacobs-linux` | `aarch64-linux` | `vjacobs` | `/home/vjacobs` |
+
+`profiles/linux.nix` enables generic Linux integration and installs Ghostty and
+VS Code through Home Manager. It also contains the Ghostty desktop-file workaround.
+`profiles/mac.nix` provides launchers for the separately installed Zed and VS Code
+apps. `programs.ghostty.settings` in `modules/ghostty.nix` applies to both profiles.
+macOS sets `programs.ghostty.package = null` to keep its separately installed
+Ghostty app while Home Manager manages the configuration.
+
+Add shared programs and settings to `home.nix` or `modules/`. Add Linux laptop
+settings to `profiles/linux.nix` and Mac settings to `profiles/mac.nix`. Home
+Manager merges these modules, so a profile can add settings to a shared program
+without copying its configuration. Additional machines can have their own entry
+and module list in `flake.nix`.
+
+From the repository, enter the development environment with `direnv allow`
+(or `nix develop`). Both systems provide `nil`, `alejandra`, and `statix`.
+
+Build the appropriate profile before activating it:
+
 ```bash
-nix run home-manager/master -- switch --flake .#vjacobs
-home-manager switch --flake ~/nix-config
+nix build .#homeConfigurations.vjacobs-linux.activationPackage
+./result/activate
 ```
 
+Use `vjacobs-mac` instead on macOS. Once Home Manager is installed, switch with
+`home-manager switch --flake .#vjacobs-linux` (or `.#vjacobs-mac`). The shell's
+`hm switch` function selects the profile for the current OS and expects this
+checkout at `~/dev/nix-home`.
+
+`nix flake check` builds the Home Manager profile for the current system.
+`nix flake check --all-systems --no-build` evaluates both profiles and development
+shells; building each profile requires a native machine or a suitable builder.
+macOS app launchers for Zed and VS Code are installed only on macOS.
+
 Codex is overlaid in `overlays/codex.nix` so it can be updated independently of
-nixpkgs. The overlay supports Apple Silicon macOS (`aarch64-darwin`) and Linux
-amd64 (`x86_64-linux`).
+nixpkgs. The overlay supports Apple Silicon macOS (`aarch64-darwin`), Linux
+arm64 (`aarch64-linux`), and Linux amd64 (`x86_64-linux`). The Home Manager
+profiles target Apple Silicon macOS and Linux arm64.
 
 To update it, change the version and update `hash` for each platform in
 `releases`. Fetch each platform's `codex-package-<target>.tar.gz` archive with
 `nix store prefetch-file --json <release-url>` and use the returned hashes.
 Keep the complete package layout: daemon startup requires its manifest and
-bundled tools, not just the CLI executable. Then run the switch command below
-on macOS.
-
-```bash
-home-manager switch --flake .#vjacobs-mac
-```
+bundled tools, not just the CLI executable. Rebuild and switch the appropriate
+profile after updating.
 
 ## Codex skills
 

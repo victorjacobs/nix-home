@@ -20,51 +20,73 @@
     home-manager,
     ...
   }: let
-    system = "aarch64-darwin";
+    systems = ["aarch64-darwin" "aarch64-linux"];
+    forAllSystems = nixpkgs.lib.genAttrs systems;
 
-    pkgs = import nixpkgs {
-      inherit system;
-      overlays = [
-        (_final: prev: {
-          # Override direnv to skip tests (they fail on macOS)
-          direnv = prev.direnv.overrideAttrs (_old: {
-            doCheck = false;
-          });
-        })
-      ];
-    };
+    packageSets = forAllSystems (system: {
+      stable = import nixpkgs {
+        inherit system;
+        overlays = nixpkgs.lib.optionals (system == "aarch64-darwin") [
+          (_final: prev: {
+            # direnv's tests fail on macOS.
+            direnv = prev.direnv.overrideAttrs (_old: {
+              doCheck = false;
+            });
+          })
+        ];
+      };
 
-    pkgsUnstable = import nixpkgs-unstable {
-      inherit system;
-      config.allowUnfree = true;
-      overlays = [
-        (import ./overlays/codex.nix)
-      ];
-    };
-  in {
-    devShells.aarch64-darwin.default = pkgs.mkShell {
-      packages = with pkgs; [
-        nil
-        alejandra
-        statix
-      ];
-    };
+      unstable = import nixpkgs-unstable {
+        inherit system;
+        config.allowUnfree = true;
+        overlays = [(import ./overlays/codex.nix)];
+      };
+    });
 
-    homeConfigurations = {
-      "vjacobs-mac" = home-manager.lib.homeManagerConfiguration {
-        inherit pkgs;
-
-        extraSpecialArgs = {inherit pkgsUnstable;};
-
-        modules =
-          [./home.nix]
-          ++ [
-            {
-              home.username = "victor";
-              home.homeDirectory = "/Users/victor";
-            }
-          ];
+    profiles = {
+      vjacobs-mac = {
+        system = "aarch64-darwin";
+        username = "victor";
+        homeDirectory = "/Users/victor";
+        modules = [./profiles/mac.nix];
+      };
+      vjacobs-linux = {
+        system = "aarch64-linux";
+        username = "vjacobs";
+        homeDirectory = "/home/vjacobs";
+        modules = [./profiles/linux.nix];
       };
     };
+
+    homeConfigurations = builtins.mapAttrs (_name: profile:
+      home-manager.lib.homeManagerConfiguration {
+        pkgs = packageSets.${profile.system}.stable;
+        extraSpecialArgs = {pkgsUnstable = packageSets.${profile.system}.unstable;};
+        modules =
+          [
+            ./home.nix
+            {
+              home = {inherit (profile) username homeDirectory;};
+            }
+          ]
+          ++ profile.modules;
+      })
+    profiles;
+  in {
+    inherit homeConfigurations;
+
+    devShells = forAllSystems (system: {
+      default = packageSets.${system}.stable.mkShell {
+        packages = with packageSets.${system}.stable; [
+          nil
+          alejandra
+          statix
+        ];
+      };
+    });
+
+    checks = forAllSystems (system:
+      builtins.mapAttrs (name: _profile: homeConfigurations.${name}.activationPackage)
+      (nixpkgs.lib.filterAttrs (_name: profile: profile.system == system) profiles));
   };
 }

@@ -21,29 +21,18 @@
   news.display = "silent";
 
   home = {
-    packages = with pkgs;
-      [
-        nh
-        ripgrep
-        fzf
-        jq
-        yq-go
-        eza
-        diff-so-fancy
-        tldr
-        fx
-      ]
-      ++ lib.optionals stdenv.hostPlatform.isDarwin [
-        pkgsUnstable.codex
-
-        (writeShellScriptBin "zed" ''
-          /Applications/Zed.app/Contents/MacOS/cli "$@"
-        '')
-
-        (writeShellScriptBin "code" ''
-          /Applications/Visual\ Studio\ Code.app/Contents/Resources/app/bin/code "$@"
-        '')
-      ];
+    packages = with pkgs; [
+      nh
+      ripgrep
+      fzf
+      jq
+      yq-go
+      eza
+      diff-so-fancy
+      tldr
+      fx
+      pkgsUnstable.codex
+    ];
 
     # $PATH
     sessionPath = [
