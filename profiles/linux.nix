@@ -21,6 +21,9 @@
       > "$out"
   '';
 
+  # Fastmail shows wrong icon in taskbar
+  xdg.dataFile."applications/com.fastmail.Fastmail.desktop".source = "${pkgs.fastmail-desktop}/share/applications/fastmail.desktop";
+
   home.packages = with pkgs; [
     _1password-gui
     fastmail-desktop
