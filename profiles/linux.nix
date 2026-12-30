@@ -4,7 +4,7 @@
   ...
 }: {
   imports = [
-    modules/niri.nix
+    ../modules/niri.nix
   ];
 
   targets.genericLinux.enable = true;

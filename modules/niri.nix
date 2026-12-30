@@ -106,9 +106,7 @@
     prefer-no-csd
 
     spawn-at-startup "waybar"
-    spawn-at-startup "swaybg" "-c" "#1a1b26"
-    // Or use an image:
-    // spawn-at-startup "swaybg" "-i" "/usr/share/backgrounds/default.png" "-m" "fill"
+    spawn-at-startup "swaybg" "-i" "/home/vjacobs/Documents/ISS064-E-29444.JPG" "-m" "fill"
 
     input {
         keyboard {
@@ -150,12 +148,21 @@
         clip-to-geometry true
     }
 
+    window-rule {
+      match app-id="^ghostty"
+      opacity 0.9
+
+      background-effect {
+          blur true
+      }
+    }
+
     binds {
         Mod+Shift+Slash { show-hotkey-overlay; }
 
         Mod+T { spawn "ghostty"; }
         Mod+D { spawn "fuzzel"; }
-        Mod+L { spawn "swaylock" "-f" "-c" "1a1b26"; }
+        Mod+Escape { spawn "swaylock" "-f" "-c" "1a1b26"; }
 
         Mod+Q { close-window; }
         Mod+O { toggle-overview; }
