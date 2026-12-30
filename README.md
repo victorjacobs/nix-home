@@ -53,6 +53,32 @@ Keep the complete package layout: daemon startup requires its manifest and
 bundled tools, not just the CLI executable. Rebuild and switch the appropriate
 profile after updating.
 
+## Niri desktop
+
+`modules/niri.nix` manages the Linux desktop's Tokyo Night styling, Waybar,
+launcher, notifications, screen locker, idle behavior, and wallpaper service.
+Closing the lid or suspending locks the session. After 3 minutes idle the panel
+dims to at most 10%, after 5 minutes it locks, and after 10 minutes the screens
+turn off. Activity restores the previous brightness and wakes the screens.
+Waybar's eye button temporarily inhibits idle dimming and locking; lid-close
+and suspend locking still apply. Lock manually with `Mod+Escape` or the bar's
+lock button, and adjust brightness with the brightness keys or bar scrolling.
+Click the battery for charge details, power profiles, lock/suspend, and session
+controls (`Mod+Shift+P` also opens this menu). Restart, shutdown, and logout ask
+for confirmation. The leaf/scales/bolt icon cycles power profiles through the
+host's PowerProfiles D-Bus service (including Fedora's `tuned-ppd`). Audio,
+network, and Bluetooth icons open the existing KDE settings panels; right-click
+volume to mute, or the battery to open power settings.
+
+On generic Linux, install `swaylock`, `brightnessctl`, and `niri` through the
+host distribution. The settings shortcuts use the host's KDE `systemsettings`,
+and battery details use `upower`. The configuration uses their `/usr/bin` executables to keep
+host PAM authentication and backlight permissions working. Home Manager installs
+`swayidle` and `swaybg`. The wallpaper uses
+`~/Documents/ISS064-E-29444.JPG`; keep that image in place or change the path in
+`systemd.user.services.niri-wallpaper.Service.ExecStart`.
+The wallpaper and idle services follow `graphical-session.target`.
+
 ## Codex skills
 
 Add skills under `modules/codex/skills/<skill-name>/SKILL.md`. Home Manager
