@@ -1,9 +1,149 @@
 {
   config,
+  lib,
   pkgs,
+  pkgsUnstable,
   ...
 }: let
-  lockCommand = "/usr/bin/swaylock --daemonize";
+  dms = pkgsUnstable.dux-shell;
+  secureDmsLock = pkgs.writeShellScript "secure-dms-lock" ''
+    set -eu
+    ${dms}/bin/dms ipc call lock lock
+    until [ "$(${dms}/bin/dms ipc call lock isLocked)" = true ]; do
+      ${pkgs.coreutils}/bin/sleep 0.1
+    done
+  '';
+  lockScreen = pkgs.writeShellApplication {
+    name = "lock-screen";
+    runtimeInputs = [pkgs.coreutils];
+    text = ''
+      # Wait for the compositor's lock acknowledgement before releasing swayidle's sleep inhibitor.
+      if timeout 3 ${secureDmsLock}; then
+        exit 0
+      fi
+
+      exec /usr/bin/swaylock --daemonize
+    '';
+  };
+  lockCommand = "${lockScreen}/bin/lock-screen";
+  lockSettings = {
+    customPowerActionLock = "";
+    loginctlLockIntegration = true;
+    lockBeforeSuspend = true;
+    lockPamPath = "${config.xdg.stateHome}/dms/pam/host-password";
+    lockPamExternallyManaged = true;
+    lockScreenFontFamily = "Noto Sans";
+    lockScreenWallpaperPath = "${config.home.homeDirectory}/Documents/ISS064-E-29444.JPG";
+    lockScreenBlurStrength = 35;
+    lockScreenScrimOpacity = 45;
+    lockDateFormat = "dddd, d MMMM";
+    lockScreenWidgetInstances = [
+      {
+        id = "lock_clock";
+        widgetType = "desktopClock";
+        enabled = true;
+        config = {
+          style = "digital";
+          fontFamily = "Noto Sans";
+          weight = 400;
+          twoTone = false;
+          transparency = 0;
+          showDate = true;
+          showDigitalSeconds = false;
+          autoPosition = true;
+        };
+      }
+      {
+        id = "lock_auth";
+        widgetType = "lockAuth";
+        enabled = true;
+        config = {
+          style = "pill";
+          profileVisibility = "never";
+          passwordVisibility = "always";
+        };
+      }
+      {
+        id = "lock_status";
+        widgetType = "lockStatus";
+        enabled = true;
+        config = {
+          showMediaPlayer = false;
+          showWeather = false;
+          background = false;
+        };
+      }
+      {
+        id = "lock_notifications";
+        widgetType = "lockNotifications";
+        enabled = false;
+      }
+      {
+        id = "lock_power";
+        widgetType = "lockPower";
+        enabled = true;
+        config.shape = "round";
+      }
+    ];
+  };
+  lockSettingsFile = pkgs.writeText "dms-lock-settings.json" (builtins.toJSON lockSettings);
+  prepareLockPam = pkgs.writeShellApplication {
+    name = "prepare-dms-lock-pam";
+    runtimeInputs = [pkgs.gawk pkgs.patchelf];
+    text = ''
+      source=$(${dms}/bin/dms auth resolve-lock --quiet)
+      destination="${config.xdg.stateHome}/dms/pam/host-password"
+      temporary=$(mktemp "$(dirname "$destination")/host-password.XXXXXX")
+      trap 'rm -f "$temporary"' EXIT
+
+      modules="${config.xdg.stateHome}/dms/pam/host-modules"
+      install -d -m 700 "$modules"
+      while IFS= read -r module; do
+        if [ -r "/usr/lib64/security/$module" ]; then
+          install -m 600 "/usr/lib64/security/$module" "$modules/$module"
+          # Keep host dependency lookup local to PAM, without changing Qt's library paths.
+          patchelf --force-rpath --set-rpath /usr/lib64 "$modules/$module"
+        fi
+      done < <(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^pam_[[:alnum:]_]+[.]so$/ && !seen[$i]++) print $i }' "$source")
+
+      awk -v module_dir="$modules" '
+        {
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^pam_[[:alnum:]_]+[.]so$/) {
+              module = module_dir "/" $i
+              if (system("test -r " module) == 0) {
+                $i = module
+              } else if ($1 == "auth") {
+                print "Missing host PAM module: " module > "/dev/stderr"
+                exit 1
+              }
+            }
+          }
+          print
+        }
+      ' "$source" > "$temporary"
+      chmod 600 "$temporary"
+      mv "$temporary" "$destination"
+    '';
+  };
+  migrateLockSettings = pkgs.writeShellApplication {
+    name = "migrate-dms-lock-settings";
+    runtimeInputs = [pkgs.jq];
+    text = ''
+      marker="${config.xdg.stateHome}/dms/native-lock-v1"
+      if [ -e "$marker" ]; then
+        exit 0
+      fi
+
+      settings="${config.xdg.configHome}/dms/settings.json"
+      temporary=$(mktemp "$(dirname "$settings")/settings.XXXXXX")
+      trap 'rm -f "$temporary"' EXIT
+      jq --slurpfile lock ${lockSettingsFile} '. + $lock[0]' "$settings" > "$temporary"
+      chmod 600 "$temporary"
+      mv "$temporary" "$settings"
+      touch "$marker"
+    '';
+  };
   dimScreen = pkgs.writeShellScript "dim-screen" ''
     set -eu
     current=$(/usr/bin/brightnessctl --class=backlight get)
@@ -15,72 +155,55 @@
     /usr/bin/brightnessctl --class=backlight --save set "$target"
   '';
   restoreBrightness = "/usr/bin/brightnessctl --class=backlight --restore";
-  powerMenu = pkgs.writeShellApplication {
-    name = "niri-power-menu";
-    runtimeInputs = [pkgs.fuzzel pkgs.libnotify];
-    text = ''
-      capacity="?"
-      status="Unknown"
-      for battery in /sys/class/power_supply/*; do
-        read -r supply_type < "$battery/type"
-        if [ "$supply_type" = "Battery" ]; then
-          read -r capacity < "$battery/capacity"
-          read -r status < "$battery/status"
-          break
-        fi
-      done
-
-      profile=$(/usr/bin/busctl --system get-property \
-        net.hadess.PowerProfiles /net/hadess/PowerProfiles \
-        net.hadess.PowerProfiles ActiveProfile 2>/dev/null) || profile="unavailable"
-      profile=''${profile#s \"}
-      profile=''${profile%\"}
-
-      choice=$(printf '%s\n' "Power profile" "Battery details" "Lock" "Suspend" "Power settings" "Log out" "Restart" "Shut down" |
-        fuzzel --dmenu --prompt "Power · $capacity% $status · $profile > " --width 58 --lines 8) || exit 0
-
-      case "$choice" in
-        "Power profile")
-          selected=$(printf '%s\n' power-saver balanced performance |
-            fuzzel --dmenu --prompt "Profile · $profile > " --lines 3) || exit 0
-          case "$selected" in
-            power-saver|balanced|performance)
-              if ! /usr/bin/busctl --system set-property \
-                net.hadess.PowerProfiles /net/hadess/PowerProfiles \
-                net.hadess.PowerProfiles ActiveProfile s "$selected"; then
-                notify-send --urgency=critical "Power profile" "Could not change the power profile."
-              fi
-              ;;
-          esac
-          ;;
-        "Battery details")
-          devices=$(/usr/bin/upower --enumerate)
-          while IFS= read -r device; do
-            case "$device" in
-              */battery_*)
-                /usr/bin/upower --show-info "$device" |
-                  fuzzel --dmenu --prompt "Battery details > " --width 65 --lines 22 || true
-                break
-                ;;
-            esac
-          done <<< "$devices"
-          ;;
-        "Lock") ${lockCommand} ;;
-        "Suspend") ${lockCommand} && /usr/bin/systemctl suspend ;;
-        "Power settings") /usr/bin/systemsettings kcm_powerdevilprofilesconfig ;;
-        "Log out"|"Restart"|"Shut down")
-          confirmation=$(printf '%s\n' Cancel "$choice" |
-            fuzzel --dmenu --prompt "$choice? > " --lines 2) || exit 0
-          [ "$confirmation" = "$choice" ] || exit 0
-          case "$choice" in
-            "Log out") /usr/bin/niri msg action quit --skip-confirmation ;;
-            "Restart") /usr/bin/systemctl reboot ;;
-            "Shut down") /usr/bin/systemctl poweroff ;;
-          esac
-          ;;
-      esac
-    '';
-  };
+  dmsSettings = pkgs.writeText "dms-settings.json" (builtins.toJSON ({
+      configVersion = 52;
+      fontFamily = "Noto Sans";
+      displayFontFamily = "Noto Sans";
+      currentThemeName = "blue";
+      clockFormat = "24h";
+      clockDateFormat = "ddd d MMM";
+      weatherEnabled = false;
+      generateThemeAtStartup = false;
+      acMonitorTimeout = 0;
+      acLockTimeout = 0;
+      acSuspendTimeout = 0;
+      batteryMonitorTimeout = 0;
+      batteryLockTimeout = 0;
+      batterySuspendTimeout = 0;
+      barConfigs = [
+        {
+          id = "default";
+          name = "Main Bar";
+          enabled = true;
+          position = 0;
+          screenPreferences = ["all"];
+          leftWidgets = ["launcherButton" "workspaceSwitcher" "focusedWindow"];
+          centerWidgets = ["clock"];
+          rightWidgets = ["systemTray" "sysmon" "notificationButton" "battery" "controlCenterButton"];
+          spacing = 4;
+          innerPadding = 4;
+          widgetPadding = 8;
+          transparency = 0.96;
+          widgetStyle = "pills";
+          attachToScreenEdge = false;
+          visible = true;
+          autoHide = false;
+        }
+      ];
+    }
+    // lockSettings));
+  dmsSession = pkgs.writeText "dms-session.json" (builtins.toJSON {
+    isLightMode = false;
+    wallpaperPath = "${config.home.homeDirectory}/Documents/ISS064-E-29444.JPG";
+    nightModeAutoEnabled = true;
+    nightModeAutoMode = "location";
+    nightModeTemperature = 3500;
+    nightModeHighTemperature = 6500;
+    nightModeUseIPLocation = false;
+    nightModeLocationName = "Antwerp";
+    latitude = 51.2;
+    longitude = 4.4;
+  });
 in {
   services.swayidle = {
     enable = true;
@@ -114,6 +237,8 @@ in {
     package = null;
     settings = {
       color = "1a1b26";
+      image = "${config.home.homeDirectory}/Documents/ISS064-E-29444.JPG";
+      scaling = "fill";
       font = "Noto Sans";
       font-size = 22;
       indicator-radius = 80;
@@ -133,260 +258,51 @@ in {
     };
   };
 
-  systemd.user.services.niri-wallpaper = {
+  home.packages = [dms pkgs.noto-fonts];
+
+  # DMS saves UI preferences itself, so seed writable files instead of store symlinks.
+  home.activation.seedDms = lib.hm.dag.entryBetween ["reloadSystemd"] ["writeBoundary"] ''
+    run install -d -m 700 "${config.xdg.configHome}/dms" "${config.xdg.stateHome}/dms"
+    if [ ! -e "${config.xdg.configHome}/dms/settings.json" ]; then
+      run install -m 600 ${dmsSettings} "${config.xdg.configHome}/dms/settings.json"
+    fi
+    if [ ! -e "${config.xdg.stateHome}/dms/session.json" ]; then
+      run install -m 600 ${dmsSession} "${config.xdg.stateHome}/dms/session.json"
+    fi
+    run ${migrateLockSettings}/bin/migrate-dms-lock-settings
+  '';
+
+  systemd.user.services.dms = {
     Unit = {
-      Description = "Niri wallpaper";
+      Description = "DMS desktop shell";
       PartOf = ["graphical-session.target"];
       After = ["graphical-session.target"];
+      Before = ["tray.target"];
       ConditionEnvironment = "WAYLAND_DISPLAY";
     };
     Service = {
-      ExecStart = "${pkgs.swaybg}/bin/swaybg -c 1a1b26 -i ${config.home.homeDirectory}/Documents/ISS064-E-29444.JPG -m fill";
+      Type = "notify";
+      NotifyAccess = "main";
+      ExecStartPre = "${prepareLockPam}/bin/prepare-dms-lock-pam";
+      ExecStart = "${dms}/bin/dms run --session";
+      ExecReload = "${pkgs.coreutils}/bin/kill -USR1 $MAINPID";
+      Environment = ["QT_QPA_PLATFORM=wayland" "QS_DISABLE_CRASH_HANDLER=1"];
       Restart = "on-failure";
-      RestartSec = 3;
+      RestartSec = 2;
+      RestartForceExitStatus = "TEMPFAIL";
+      SuccessExitStatus = "TEMPFAIL";
+      TimeoutStartSec = 90;
+      TimeoutStopSec = 10;
     };
     Install.WantedBy = ["graphical-session.target"];
-  };
-
-  # Night yellow mode (Antwerp coords)
-  services.wlsunset = {
-    enable = true;
-    latitude = "51.2";
-    longitude = "4.4";
-    temperature = {
-      day = 6500;
-      night = 3500;
-    };
-  };
-
-  # Notifications
-  services.mako = {
-    enable = true;
-    settings = {
-      background-color = "#1a1b26ee";
-      text-color = "#c0caf5";
-      border-color = "#7aa2f7";
-      border-radius = 12;
-      border-size = 2;
-      padding = "14";
-      margin = "12";
-      font = "Noto Sans 11";
-      width = 360;
-      anchor = "top-right";
-      "urgency=critical" = {
-        border-color = "#f7768e";
-        default-timeout = 0;
-      };
-      default-timeout = 5000;
-    };
-  };
-
-  # App launcher (Mod + D)
-  programs.fuzzel = {
-    enable = true;
-    settings = {
-      main = {
-        terminal = "ghostty";
-        font = "Noto Sans:size=12";
-        width = 40;
-        lines = 10;
-        layer = "overlay";
-      };
-      colors = {
-        background = "1a1b26ee";
-        text = "c0caf5ff";
-        match = "7aa2f7ff";
-        selection = "292e42ff";
-        selection-text = "c0caf5ff";
-        border = "7aa2f7ff";
-      };
-      border = {
-        width = 2;
-        radius = 10;
-      };
-    };
-  };
-
-  # Top bar
-  programs.waybar = {
-    enable = true;
-    systemd = {
-      enable = true;
-      targets = ["graphical-session.target"];
-    };
-    settings = {
-      mainBar = {
-        margin = "8 10 0 10";
-        spacing = 4;
-        layer = "top";
-        position = "top";
-        height = 32;
-        modules-left = ["custom/launcher" "niri/workspaces" "niri/window"];
-        modules-center = ["clock"];
-        modules-right = ["cpu" "memory" "idle_inhibitor" "backlight" "pulseaudio" "network" "bluetooth" "power-profiles-daemon" "battery" "tray" "custom/lock"];
-
-        "custom/launcher" = {
-          format = "";
-          tooltip-format = "Applications · Mod+D";
-          on-click = "${pkgs.fuzzel}/bin/fuzzel";
-        };
-        "niri/window" = {
-          format = "{}";
-          max-length = 24;
-          separate-outputs = true;
-        };
-        cpu = {
-          interval = 5;
-          format = " {usage}%";
-          tooltip-format = "CPU · {avg_frequency} GHz";
-          on-click = "/usr/bin/systemsettings kcm_about-distro";
-        };
-        memory = {
-          interval = 5;
-          format = "{used:.1f}G";
-          tooltip-format = "Memory · {used:.1f} / {total:.1f} GiB";
-        };
-        bluetooth = {
-          format = "";
-          format-disabled = "";
-          format-connected = " {num_connections}";
-          tooltip-format = "Bluetooth · {status}";
-          tooltip-format-connected = "{device_enumerate}";
-          tooltip-format-enumerate-connected = "{device_alias}";
-          on-click = "/usr/bin/systemsettings kcm_bluetooth";
-        };
-        "power-profiles-daemon" = {
-          format = "{icon}";
-          format-icons = {
-            default = "";
-            power-saver = "";
-            balanced = "";
-            performance = "";
-          };
-          tooltip-format = "Power profile · {profile}\nClick to cycle profiles";
-        };
-        "niri/workspaces" = {
-          format = "{index}";
-        };
-        idle_inhibitor = {
-          format = "{icon}";
-          format-icons = {
-            activated = "";
-            deactivated = "";
-          };
-          tooltip-format-activated = "Keep awake enabled";
-          tooltip-format-deactivated = "Idle dimming and locking enabled";
-        };
-        backlight = {
-          format = " {percent}%";
-          on-scroll-up = "/usr/bin/brightnessctl --class=backlight set +5%";
-          on-scroll-down = "/usr/bin/brightnessctl --class=backlight set 5%-";
-        };
-        "custom/lock" = {
-          format = "";
-          tooltip-format = "Lock · Mod+Escape";
-          on-click = lockCommand;
-        };
-        tray.spacing = 10;
-        clock = {
-          format = "{:%a %d %b  ·  %H:%M}";
-          tooltip-format = "<small>{calendar}</small>";
-        };
-        battery = {
-          states = {
-            warning = 25;
-            critical = 10;
-          };
-          on-click = "${powerMenu}/bin/niri-power-menu";
-          on-click-right = "/usr/bin/systemsettings kcm_powerdevilprofilesconfig";
-          interval = 15;
-          format-charging = " {capacity}%";
-          tooltip-format = "{timeTo} · {power:.1f} W";
-          format = "{icon} {capacity}%";
-          format-icons = ["" "" "" "" ""];
-        };
-        network = {
-          on-click = "/usr/bin/systemsettings kcm_networkmanagement";
-          max-length = 18;
-          format-wifi = " {essid}";
-          format-ethernet = " Wired";
-          format-disconnected = " Offline";
-          tooltip-format-wifi = "{essid} · {signalStrength}%\n{ipaddr}";
-        };
-        pulseaudio = {
-          format = " {volume}%";
-          format-muted = "Muted";
-          on-click = "/usr/bin/systemsettings kcm_pulseaudio";
-          on-click-right = "/usr/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";
-          scroll-step = 5;
-          tooltip-format = "{desc} · {volume}%\nClick: audio settings · Right-click: mute";
-        };
-      };
-    };
-    style = ''
-      * {
-        font-family: "Noto Sans", "Font Awesome 7 Free", "Font Awesome 7 Brands", sans-serif;
-        font-size: 13px;
-        font-weight: 500;
-        border: none;
-        min-height: 0;
-      }
-      window#waybar {
-        background: rgba(26, 27, 38, 0.94);
-        color: #c0caf5;
-        border: 1px solid #414868;
-        border-radius: 12px;
-      }
-      #workspaces button {
-        padding: 0 10px;
-        margin: 4px 2px;
-        border-radius: 8px;
-        color: #a9b1d6;
-      }
-      #workspaces button.active {
-        background: #7aa2f7;
-        color: #1a1b26;
-      }
-      #workspaces button:hover {
-        background: #414868;
-        color: #c0caf5;
-      }
-      #clock, #battery, #network, #pulseaudio, #tray,
-      #backlight, #idle_inhibitor, #custom-lock, #cpu, #memory,
-      #bluetooth, #power-profiles-daemon, #custom-launcher, #window {
-        padding: 0 10px;
-        margin: 4px 0;
-        border-radius: 8px;
-      }
-      #custom-launcher { background: #292e42; color: #7aa2f7; margin-left: 4px; }
-      #window { color: #a9b1d6; font-size: 12px; }
-      #cpu, #memory { color: #a9b1d6; padding: 0 6px; }
-      #bluetooth { color: #7aa2f7; }
-      #power-profiles-daemon { color: #9ece6a; }
-      #clock { color: #bb9af7; }
-      #backlight { color: #e0af68; }
-      #pulseaudio { color: #7dcfff; }
-      #battery.charging { color: #9ece6a; }
-      #battery.warning { color: #e0af68; }
-      #battery.critical { background: #f7768e; color: #1a1b26; }
-      #network.disconnected { color: #f7768e; }
-      #idle_inhibitor.activated { background: #e0af68; color: #1a1b26; }
-      #custom-lock { color: #7aa2f7; margin-right: 4px; }
-      tooltip {
-        background: #24283b;
-        border: 1px solid #414868;
-        border-radius: 10px;
-      }
-    '';
   };
 
   # Niri config
   xdg.configFile."niri/config.kdl".text = ''
     prefer-no-csd
 
-
     switch-events {
-        lid-close { spawn "/usr/bin/swaylock" "--daemonize"; }
+        lid-close { spawn "${lockCommand}"; }
     }
 
     input {
@@ -397,6 +313,7 @@ in {
             }
         }
         touchpad {
+            dwt
             tap
             natural-scroll
         }
@@ -454,9 +371,11 @@ in {
         Mod+Shift+Slash { show-hotkey-overlay; }
 
         Mod+T { spawn "ghostty"; }
-        Mod+D { spawn "fuzzel"; }
-        Mod+Shift+P { spawn "${powerMenu}/bin/niri-power-menu"; }
-        Mod+Escape { spawn "/usr/bin/swaylock" "--daemonize"; }
+        Mod+D { spawn "${dms}/bin/dms" "ipc" "call" "spotlight" "toggle"; }
+        Mod+Shift+P { spawn "${dms}/bin/dms" "ipc" "call" "powermenu" "toggle"; }
+        Mod+C { spawn "${dms}/bin/dms" "ipc" "call" "control-center" "toggle"; }
+        Mod+N { spawn "${dms}/bin/dms" "ipc" "call" "notifications" "toggle"; }
+        Mod+Escape { spawn "${lockCommand}"; }
 
         Mod+Q { close-window; }
         Mod+O { toggle-overview; }

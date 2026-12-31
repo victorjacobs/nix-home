@@ -55,29 +55,51 @@ profile after updating.
 
 ## Niri desktop
 
-`modules/niri.nix` manages the Linux desktop's Tokyo Night styling, Waybar,
-launcher, notifications, screen locker, idle behavior, and wallpaper service.
+`modules/niri.nix` runs DMS for the bar, Control Center, launcher, notifications,
+wallpaper, and night mode. DMS is packaged as `dux-shell` in the pinned unstable
+nixpkgs input; the module installs it through Home Manager. The UI uses Noto Sans
+and a dark blue theme. Click the battery for charge information and power profiles,
+or the Control Center for audio devices, networking, Bluetooth, and brightness.
+The bar includes workspace navigation, the active window, system monitoring,
+notifications, and a tray.
+
+- `Mod+D`: application launcher.
+- `Mod+C`: Control Center.
+- `Mod+N`: notification center.
+- `Mod+Shift+P`: power menu.
+- `Mod+Escape`: lock with DMS (swaylock is the fallback).
+
+Home Manager seeds writable DMS settings and session files on first activation;
+subsequent UI changes persist across `hm switch`. Initial defaults live in
+`dmsSettings` and `dmsSession` in the module. To reset them, stop `dms.service`,
+move `~/.config/dms/settings.json` and `~/.local/state/dms/session.json` aside,
+run `hm switch`, and start `dms.service` again.
+The initial wallpaper is `~/Documents/ISS064-E-29444.JPG`; DMS's settings can
+change it. Night mode follows sunset in Antwerp, with a 3500 K night temperature.
+
+DMS's native lock screen uses the Earth wallpaper, a dark overlay, a digital
+clock and date, and a password field in Noto Sans. Notification content is hidden.
+Its PAM stack is derived from Fedora's system configuration at service startup.
+Private copies of the host PAM modules keep Fedora's privileged password helper
+and load their host dependencies without changing DMS's Qt library paths.
+A one-time migration applies this lock-screen layout to existing DMS settings;
+later UI changes remain editable.
+
+Swayidle continues to handle idle behavior.
 Closing the lid or suspending locks the session. After 3 minutes idle the panel
 dims to at most 10%, after 5 minutes it locks, and after 10 minutes the screens
 turn off. Activity restores the previous brightness and wakes the screens.
-Waybar's eye button temporarily inhibits idle dimming and locking; lid-close
-and suspend locking still apply. Lock manually with `Mod+Escape` or the bar's
-lock button, and adjust brightness with the brightness keys or bar scrolling.
-Click the battery for charge details, power profiles, lock/suspend, and session
-controls (`Mod+Shift+P` also opens this menu). Restart, shutdown, and logout ask
-for confirmation. The leaf/scales/bolt icon cycles power profiles through the
-host's PowerProfiles D-Bus service (including Fedora's `tuned-ppd`). Audio,
-network, and Bluetooth icons open the existing KDE settings panels; right-click
-volume to mute, or the battery to open power settings.
+DMS's own idle timers are initially disabled. Lid-close, idle, and manual locking
+use a shared helper that waits for DMS to secure the compositor's lock surface
+before allowing suspend. If DMS is unavailable, the helper falls back to Fedora's
+swaylock with the wallpaper.
+The Control Center's keep-awake control inhibits idle actions; lid-close and
+suspend locking still apply.
 
-On generic Linux, install `swaylock`, `brightnessctl`, and `niri` through the
-host distribution. The settings shortcuts use the host's KDE `systemsettings`,
-and battery details use `upower`. The configuration uses their `/usr/bin` executables to keep
-host PAM authentication and backlight permissions working. Home Manager installs
-`swayidle` and `swaybg`. The wallpaper uses
-`~/Documents/ISS064-E-29444.JPG`; keep that image in place or change the path in
-`systemd.user.services.niri-wallpaper.Service.ExecStart`.
-The wallpaper and idle services follow `graphical-session.target`.
+On generic Linux, `swaylock`, `brightnessctl`, and `niri` must be installed through
+the host distribution. Their `/usr/bin` executables keep host PAM authentication
+and backlight permissions working. The DMS and idle services follow
+`graphical-session.target`.
 
 ## Codex skills
 
