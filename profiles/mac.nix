@@ -1,4 +1,6 @@
 {pkgs, ...}: {
+  programs.codex.enable = true;
+
   programs.ghostty.package = null;
 
   home.packages = with pkgs; [

@@ -4,12 +4,13 @@
   ...
 }: {
   imports = [
-    modules/niri.nix
+    ../modules/niri.nix
   ];
 
   targets.genericLinux.enable = true;
 
   programs = {
+    codex.enable = true;
     vscode.enable = true;
     chromium.enable = true;
     vicinae.enable = true;

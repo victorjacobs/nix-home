@@ -46,6 +46,12 @@ nixpkgs. The overlay supports Apple Silicon macOS (`aarch64-darwin`), Linux
 arm64 (`aarch64-linux`), and Linux amd64 (`x86_64-linux`). The Home Manager
 profiles target Apple Silicon macOS and Linux arm64.
 
+Codex installation is explicitly opt-in through Home Manager's
+`programs.codex.enable = true;`. Both desktop profiles enable it; importing only
+`home.nix` does not install Codex or link its instructions and skills. Servers
+can opt in per user, independent of architecture. The shared Codex module selects
+the overlaid package by default; `programs.codex.package` can override it.
+
 To update it, change the version and update `hash` for each platform in
 `releases`. Fetch each platform's `codex-package-<target>.tar.gz` archive with
 `nix store prefetch-file --json <release-url>` and use the returned hashes.

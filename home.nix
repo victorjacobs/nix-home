@@ -1,7 +1,6 @@
 {
   config,
   pkgs,
-  pkgsUnstable,
   ...
 }: {
   programs.home-manager.enable = true;
@@ -31,7 +30,6 @@
       diff-so-fancy
       tldr
       fx
-      pkgsUnstable.codex
     ];
 
     # $PATH
